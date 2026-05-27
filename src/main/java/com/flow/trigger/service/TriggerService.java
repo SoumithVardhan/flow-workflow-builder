@@ -139,8 +139,7 @@ public class TriggerService {
         }
 
         if (signature == null || signature.isBlank()) {
-            log.warn("No signature provided for webhook on workflow {}", workflowId);
-            return; // no signature provided, allow through
+            throw new IllegalArgumentException("Missing webhook signature. Provide X-Hub-Signature-256 header.");
         }
 
         String expected = "sha256=" + computeHmac(trigger.getWebhookSecret(), rawBody);
