@@ -9,10 +9,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpMethod;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
+import org.springframework.web.reactive.function.client.WebClientException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 import java.time.Duration;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
@@ -37,18 +37,33 @@ public class HttpRequestNodeExecutor implements NodeExecutor {
         String method = ((String) config.getOrDefault("method", "GET")).toUpperCase();
         String url = (String) config.get("url");
         if (url == null || url.isBlank()) throw new IllegalArgumentException("HTTP_REQUEST node requires 'url' in config");
+        // TODO: consider restricting outbound hosts to prevent SSRF if this becomes multi-tenant
 
         @SuppressWarnings("unchecked")
-        Map<String, String> headers = (Map<String, String>) config.getOrDefault("headers", Collections.emptyMap());
+        Map<String, Object> rawHeaders = (Map<String, Object>) config.getOrDefault("headers", Map.of());
+        Map<String, String> headers = new HashMap<>();
+        for (Map.Entry<String, Object> entry : rawHeaders.entrySet()) {
+            headers.put(entry.getKey(), entry.getValue() != null ? entry.getValue().toString() : "");
+        }
 
         @SuppressWarnings("unchecked")
         Map<String, Object> body = (Map<String, Object>) config.get("body");
+
+        HttpMethod httpMethod;
+        try {
+            httpMethod = HttpMethod.valueOf(method);
+        } catch (IllegalArgumentException e) {
+            return NodeExecutionResult.builder()
+                    .success(false)
+                    .errorMessage("Invalid HTTP method: " + method)
+                    .build();
+        }
 
         log.debug("Executing HTTP {} {}", method, url);
 
         try {
             WebClient.RequestBodySpec bodySpec = webClient
-                    .method(HttpMethod.valueOf(method))
+                    .method(httpMethod)
                     .uri(url)
                     .headers(h -> headers.forEach(h::set));
 
@@ -83,7 +98,22 @@ public class HttpRequestNodeExecutor implements NodeExecutor {
 
         } catch (WebClientResponseException e) {
             log.error("HTTP request failed: {} {}", e.getStatusCode(), e.getResponseBodyAsString());
-            throw new RuntimeException("HTTP " + e.getStatusCode().value() + ": " + e.getResponseBodyAsString(), e);
+            return NodeExecutionResult.builder()
+                    .success(false)
+                    .errorMessage("HTTP " + e.getStatusCode().value() + ": " + e.getResponseBodyAsString())
+                    .build();
+        } catch (WebClientException e) {
+            log.error("HTTP request failed", e);
+            return NodeExecutionResult.builder()
+                    .success(false)
+                    .errorMessage(e.getMessage())
+                    .build();
+        } catch (Exception e) {
+            log.error("HTTP request failed unexpectedly", e);
+            return NodeExecutionResult.builder()
+                    .success(false)
+                    .errorMessage(e.getMessage())
+                    .build();
         }
     }
 }

@@ -17,16 +17,32 @@ public class DelayNodeExecutor implements NodeExecutor {
     }
 
     @Override
-    public NodeExecutionResult execute(Node node, NodeExecutionContext context) throws InterruptedException {
+    public NodeExecutionResult execute(Node node, NodeExecutionContext context) {
         Map<String, Object> config = node.getConfig();
         if (config == null) throw new IllegalArgumentException("DELAY node requires config");
 
-        int delaySeconds = ((Number) config.getOrDefault("delaySeconds", 1)).intValue();
+        Object rawDelay = config.getOrDefault("delaySeconds", 1);
+        if (!(rawDelay instanceof Number)) {
+            return NodeExecutionResult.builder()
+                    .success(false)
+                    .errorMessage("DELAY node config 'delaySeconds' must be a number")
+                    .build();
+        }
+
+        int delaySeconds = ((Number) rawDelay).intValue();
         if (delaySeconds < 0) delaySeconds = 0;
         if (delaySeconds > 3600) delaySeconds = 3600; // cap at 1 hour
 
         log.debug("Delaying execution for {} seconds", delaySeconds);
-        Thread.sleep(delaySeconds * 1000L);
+        try {
+            Thread.sleep(delaySeconds * 1000L);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return NodeExecutionResult.builder()
+                    .success(false)
+                    .errorMessage("Delay was interrupted")
+                    .build();
+        }
 
         return NodeExecutionResult.builder()
                 .success(true)

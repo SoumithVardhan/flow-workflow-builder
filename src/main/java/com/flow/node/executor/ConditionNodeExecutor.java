@@ -23,22 +23,39 @@ public class ConditionNodeExecutor implements NodeExecutor {
         if (config == null) throw new IllegalArgumentException("CONDITION node requires config");
 
         String field = (String) config.get("field");
+        if (field == null || field.isBlank()) {
+            return NodeExecutionResult.builder()
+                    .success(false)
+                    .errorMessage("CONDITION node requires non-blank 'field' in config")
+                    .build();
+        }
+
         String operator = ((String) config.getOrDefault("operator", "EQUALS")).toUpperCase();
         Object expectedValue = config.get("value");
         String trueBranchId = (String) config.get("trueBranchNodeId");
         String falseBranchId = (String) config.get("falseBranchNodeId");
 
-        Object actualValue = context.getData() != null ? context.getData().get(field) : null;
-        boolean conditionMet = evaluate(actualValue, operator, expectedValue);
+        Map<String, Object> data = context.getData();
+        boolean fieldPresent = data != null && data.containsKey(field);
+        Object actualValue = data != null ? data.get(field) : null;
+        boolean conditionMet = evaluate(actualValue, fieldPresent, operator, expectedValue);
 
         log.debug("Condition evaluation: field={} op={} expected={} actual={} result={}",
                 field, operator, expectedValue, actualValue, conditionMet);
 
-        UUID nextNodeId = null;
-        if (conditionMet && trueBranchId != null) {
-            nextNodeId = UUID.fromString(trueBranchId);
-        } else if (!conditionMet && falseBranchId != null) {
-            nextNodeId = UUID.fromString(falseBranchId);
+        UUID nextNodeId;
+        try {
+            nextNodeId = null;
+            if (conditionMet && trueBranchId != null) {
+                nextNodeId = UUID.fromString(trueBranchId);
+            } else if (!conditionMet && falseBranchId != null) {
+                nextNodeId = UUID.fromString(falseBranchId);
+            }
+        } catch (IllegalArgumentException e) {
+            return NodeExecutionResult.builder()
+                    .success(false)
+                    .errorMessage("Invalid branch node id in CONDITION config")
+                    .build();
         }
 
         return NodeExecutionResult.builder()
@@ -48,7 +65,14 @@ public class ConditionNodeExecutor implements NodeExecutor {
                 .build();
     }
 
-    private boolean evaluate(Object actual, String operator, Object expected) {
+    private boolean evaluate(Object actual, boolean fieldPresent, String operator, Object expected) {
+        if ("EXISTS".equals(operator)) {
+            return fieldPresent || actual != null;
+        }
+        if ("NOT_EXISTS".equals(operator)) {
+            return !(fieldPresent || actual != null);
+        }
+
         if (actual == null) return false;
         String actualStr = String.valueOf(actual);
         String expectedStr = expected != null ? String.valueOf(expected) : "";
@@ -67,7 +91,6 @@ public class ConditionNodeExecutor implements NodeExecutor {
                 try { yield Double.parseDouble(actualStr) < Double.parseDouble(expectedStr); }
                 catch (NumberFormatException e) { yield false; }
             }
-            case "EXISTS" -> true;
             default -> false;
         };
     }

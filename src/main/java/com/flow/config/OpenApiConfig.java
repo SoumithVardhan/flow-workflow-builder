@@ -23,6 +23,12 @@ public class OpenApiConfig {
                         .contact(new Contact()
                                 .name("Soumith Vardhan Sunkari")
                                 .url("https://github.com/SoumithSV")))
+                // Global security requirement: applied to all operations by default. Public endpoints
+                // (/api/auth/**, /api/webhooks/**, /swagger-ui/**, /v3/api-docs/**) are excluded from
+                // actual enforcement via SecurityConfig's permitAll rules. Swagger UI may still show a
+                // padlock icon on those operations (unless overridden per-operation) — this can be
+                // safely ignored since real authentication/authorization enforcement happens in
+                // SecurityConfig, not here.
                 .addSecurityItem(new SecurityRequirement().addList(securitySchemeName))
                 .components(new Components()
                         .addSecuritySchemes(securitySchemeName, new SecurityScheme()

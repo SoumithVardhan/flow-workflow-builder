@@ -14,7 +14,10 @@ public class NodeExecutorFactory {
 
     public NodeExecutorFactory(List<NodeExecutor> executorList) {
         this.executors = executorList.stream()
-                .collect(Collectors.toMap(NodeExecutor::getNodeType, e -> e));
+                .collect(Collectors.toMap(NodeExecutor::getNodeType, e -> e,
+                        (a, b) -> {
+                            throw new IllegalStateException("Duplicate NodeExecutor registered for type: " + a.getNodeType());
+                        }));
     }
 
     public NodeExecutor getExecutor(NodeType type) {

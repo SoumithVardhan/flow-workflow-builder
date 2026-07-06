@@ -14,7 +14,8 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "nodes")
-@Data
+@Getter
+@Setter
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor

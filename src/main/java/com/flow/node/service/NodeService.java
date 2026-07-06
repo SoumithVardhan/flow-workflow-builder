@@ -30,6 +30,7 @@ public class NodeService {
     @Transactional
     public NodeResponse addNode(String userEmail, UUID workflowId, CreateNodeRequest request) {
         Workflow workflow = getDraftWorkflow(userEmail, workflowId);
+        validateNextNodeId(workflowId, request.getNextNodeId());
 
         Node node = Node.builder()
                 .workflow(workflow)
@@ -53,6 +54,7 @@ public class NodeService {
     @Transactional
     public NodeResponse updateNode(String userEmail, UUID workflowId, UUID nodeId, CreateNodeRequest request) {
         getDraftWorkflow(userEmail, workflowId);
+        validateNextNodeId(workflowId, request.getNextNodeId());
 
         Node node = nodeRepository.findById(nodeId)
                 .filter(n -> n.getWorkflow().getId().equals(workflowId))
@@ -75,7 +77,27 @@ public class NodeService {
                 .filter(n -> n.getWorkflow().getId().equals(workflowId))
                 .orElseThrow(() -> new EntityNotFoundException("Node not found: " + nodeId));
 
+        List<Node> referencingNodes = nodeRepository.findByWorkflowIdOrderByPosition(workflowId).stream()
+                .filter(n -> nodeId.equals(n.getNextNodeId()))
+                .collect(Collectors.toList());
+        for (Node referencingNode : referencingNodes) {
+            referencingNode.setNextNodeId(null);
+            nodeRepository.save(referencingNode);
+        }
+
         nodeRepository.delete(node);
+    }
+
+    private void validateNextNodeId(UUID workflowId, UUID nextNodeId) {
+        if (nextNodeId == null) {
+            return;
+        }
+        boolean valid = nodeRepository.findById(nextNodeId)
+                .filter(n -> n.getWorkflow().getId().equals(workflowId))
+                .isPresent();
+        if (!valid) {
+            throw new EntityNotFoundException("nextNodeId does not reference a valid node in this workflow");
+        }
     }
 
     private Workflow getOwnedWorkflow(String userEmail, UUID workflowId) {
@@ -97,7 +119,7 @@ public class NodeService {
                 .orElseThrow(() -> new UsernameNotFoundException("User not found: " + email));
     }
 
-    public NodeResponse toResponse(Node n) {
+    private NodeResponse toResponse(Node n) {
         return NodeResponse.builder()
                 .id(n.getId())
                 .workflowId(n.getWorkflow().getId())

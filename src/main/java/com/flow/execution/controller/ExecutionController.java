@@ -28,13 +28,13 @@ public class ExecutionController {
 
     @PostMapping("/execute")
     @Operation(summary = "Manually trigger a workflow execution")
-    public ResponseEntity<ApiResponse<String>> execute(
+    public ResponseEntity<ApiResponse<UUID>> execute(
             @AuthenticationPrincipal UserDetails user,
             @PathVariable UUID workflowId,
             @RequestBody(required = false) HashMap<String, Object> inputData) {
         workflowService.getById(user.getUsername(), workflowId); // ownership check
-        executionService.executeWorkflow(workflowId, inputData != null ? inputData : new HashMap<>(), "MANUAL");
-        return ResponseEntity.ok(ApiResponse.success("Workflow execution started", workflowId.toString()));
+        UUID runId = executionService.executeWorkflow(workflowId, inputData != null ? inputData : new HashMap<>(), "MANUAL");
+        return ResponseEntity.ok(ApiResponse.success("Workflow execution started", runId));
     }
 
     @GetMapping("/runs")

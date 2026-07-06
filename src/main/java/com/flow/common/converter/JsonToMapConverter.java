@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.persistence.AttributeConverter;
 import jakarta.persistence.Converter;
 
+import java.util.HashMap;
 import java.util.Map;
 
 @Converter
@@ -25,7 +26,7 @@ public class JsonToMapConverter implements AttributeConverter<Map<String, Object
 
     @Override
     public Map<String, Object> convertToEntityAttribute(String dbData) {
-        if (dbData == null || dbData.isBlank()) return null;
+        if (dbData == null || dbData.isBlank() || dbData.equals("{}")) return new HashMap<>();
         try {
             return MAPPER.readValue(dbData, new TypeReference<Map<String, Object>>() {});
         } catch (JsonProcessingException e) {

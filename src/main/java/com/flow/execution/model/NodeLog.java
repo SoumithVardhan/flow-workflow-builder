@@ -13,7 +13,8 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "node_logs")
-@Data
+@Getter
+@Setter
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor
@@ -46,6 +47,7 @@ public class NodeLog {
     @Column(columnDefinition = "text")
     private Map<String, Object> outputData;
 
+    @Column(columnDefinition = "TEXT")
     private String errorMessage;
 
     private LocalDateTime startedAt;

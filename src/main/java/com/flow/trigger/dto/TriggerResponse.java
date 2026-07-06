@@ -13,7 +13,7 @@ public class TriggerResponse {
     private UUID id;
     private UUID workflowId;
     private TriggerType type;
-    private String webhookSecret;
+    private boolean webhookSecretConfigured;
     private String cronExpression;
     private boolean active;
     private String webhookUrl;

@@ -28,7 +28,7 @@ public class WebhookController {
     private final ObjectMapper objectMapper;
 
     @PostMapping("/{workflowId}")
-    @Operation(summary = "Trigger a workflow via webhook (HMAC-SHA256 validated)")
+    @Operation(summary = "Trigger a workflow via webhook (HMAC-SHA256 validated)", security = {})
     public ResponseEntity<ApiResponse<Map<String, Object>>> handleWebhook(
             @PathVariable UUID workflowId,
             @RequestHeader(value = "X-Hub-Signature-256", required = false) String signature,
@@ -42,8 +42,8 @@ public class WebhookController {
         try {
             payload = objectMapper.readValue(rawBody, new TypeReference<Map<String, Object>>() {});
         } catch (Exception e) {
-            payload = new HashMap<>();
-            payload.put("rawBody", rawBody);
+            log.warn("Invalid JSON payload for webhook on workflow {}: {}", workflowId, e.getMessage());
+            return ResponseEntity.badRequest().body(ApiResponse.error("Invalid JSON payload"));
         }
 
         executionService.executeWorkflow(workflowId, payload, "WEBHOOK");

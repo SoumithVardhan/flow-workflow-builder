@@ -13,7 +13,8 @@ import java.util.UUID;
 
 @Entity
 @Table(name = "workflow_runs")
-@Data
+@Getter
+@Setter
 @Builder
 @NoArgsConstructor
 @AllArgsConstructor

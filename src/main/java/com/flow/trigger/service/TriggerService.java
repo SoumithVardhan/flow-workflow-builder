@@ -84,6 +84,7 @@ public class TriggerService {
         deleteTrigger(trigger);
     }
 
+    @Transactional
     public void deleteTrigger(Trigger trigger) {
         cleanupQuartzJob(trigger);
         triggerRepository.delete(trigger);
@@ -98,7 +99,12 @@ public class TriggerService {
     public void activateTrigger(Trigger trigger) {
         if (trigger.getType() == TriggerType.CRON && trigger.getCronExpression() != null) {
             try {
-                scheduleQuartzJob(trigger);
+                if (trigger.getQuartzJobKey() != null
+                        && scheduler.checkExists(new JobKey(trigger.getQuartzJobKey(), "workflows"))) {
+                    scheduler.resumeJob(new JobKey(trigger.getQuartzJobKey(), "workflows"));
+                } else {
+                    scheduleQuartzJob(trigger);
+                }
                 trigger.setActive(true);
                 triggerRepository.save(trigger);
             } catch (Exception e) {
@@ -142,7 +148,13 @@ public class TriggerService {
             throw new IllegalArgumentException("Missing webhook signature. Provide X-Hub-Signature-256 header.");
         }
 
-        String expected = "sha256=" + computeHmac(trigger.getWebhookSecret(), rawBody);
+        if (trigger.getWebhookSecret() == null || trigger.getWebhookSecret().isBlank()) {
+            throw new IllegalStateException("Webhook trigger has no secret configured");
+        }
+
+        signature = signature.trim().toLowerCase();
+
+        String expected = "sha256=" + computeHmac(trigger.getWebhookSecret(), rawBody).toLowerCase();
         if (!MessageDigest.isEqual(expected.getBytes(StandardCharsets.UTF_8),
                                    signature.getBytes(StandardCharsets.UTF_8))) {
             throw new IllegalArgumentException("Invalid webhook signature");
@@ -208,7 +220,7 @@ public class TriggerService {
                 .id(t.getId())
                 .workflowId(t.getWorkflow().getId())
                 .type(t.getType())
-                .webhookSecret(t.getWebhookSecret())
+                .webhookSecretConfigured(t.getWebhookSecret() != null && !t.getWebhookSecret().isBlank())
                 .cronExpression(t.getCronExpression())
                 .active(t.isActive())
                 .webhookUrl(webhookUrl)

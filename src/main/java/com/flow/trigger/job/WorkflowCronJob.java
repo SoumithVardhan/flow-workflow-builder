@@ -15,6 +15,7 @@ import java.util.UUID;
 @Slf4j
 public class WorkflowCronJob implements Job {
 
+    // TODO: configure AutowiringSpringBeanJobFactory in a @Configuration class to make constructor injection safe here
     @Autowired
     private WorkflowExecutionService executionService;
 
@@ -26,7 +27,12 @@ public class WorkflowCronJob implements Job {
             return;
         }
 
-        UUID workflowId = UUID.fromString(workflowIdStr);
+        UUID workflowId;
+        try {
+            workflowId = UUID.fromString(workflowIdStr);
+        } catch (IllegalArgumentException e) {
+            throw new JobExecutionException("Invalid workflowId in job data: " + workflowIdStr, e);
+        }
         log.info("Cron trigger fired for workflow: {}", workflowId);
 
         try {

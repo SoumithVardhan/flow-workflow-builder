@@ -19,13 +19,16 @@ import com.flow.workflow.repository.WorkflowRepository;
 import jakarta.persistence.EntityNotFoundException;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.stream.Collectors;
 
@@ -34,6 +37,7 @@ import java.util.stream.Collectors;
 @Slf4j
 public class WorkflowExecutionService {
 
+    // MAX_RETRIES retries after the initial attempt (initial + MAX_RETRIES retries = MAX_RETRIES+1 total executions)
     private static final int MAX_RETRIES = 3;
 
     private final WorkflowRepository workflowRepository;
@@ -42,14 +46,19 @@ public class WorkflowExecutionService {
     private final NodeLogRepository nodeLogRepository;
     private final NodeExecutorFactory executorFactory;
 
-    @Async("workflowExecutor")
-    public void executeWorkflow(UUID workflowId, Map<String, Object> inputData, String triggerType) {
+    // Self-injected proxy reference so the @Async call below goes through Spring's proxy
+    // (a direct "this.runWorkflowAsync(...)" call would bypass @Async and run synchronously).
+    @Lazy
+    @org.springframework.beans.factory.annotation.Autowired
+    private WorkflowExecutionService self;
+
+    public UUID executeWorkflow(UUID workflowId, Map<String, Object> inputData, String triggerType) {
         log.info("Starting workflow execution: workflowId={} trigger={}", workflowId, triggerType);
 
         Workflow workflow = workflowRepository.findById(workflowId).orElse(null);
         if (workflow == null || workflow.getStatus() != WorkflowStatus.PUBLISHED) {
             log.warn("Workflow {} is not published or not found, skipping execution", workflowId);
-            return;
+            return null;
         }
 
         WorkflowRun run = runRepository.save(WorkflowRun.builder()
@@ -59,6 +68,15 @@ public class WorkflowExecutionService {
                 .inputData(inputData != null ? inputData : new HashMap<>())
                 .startedAt(LocalDateTime.now())
                 .build());
+
+        self.runWorkflowAsync(workflow, run, inputData);
+
+        return run.getId();
+    }
+
+    @Async("workflowExecutor")
+    public void runWorkflowAsync(Workflow workflow, WorkflowRun run, Map<String, Object> inputData) {
+        UUID workflowId = workflow.getId();
 
         List<Node> nodes = nodeRepository.findByWorkflowIdOrderByPosition(workflowId);
         if (nodes.isEmpty()) {
@@ -72,8 +90,17 @@ public class WorkflowExecutionService {
         try {
             Node currentNode = nodes.get(0);
             Map<String, Object> currentData = inputData != null ? new HashMap<>(inputData) : new HashMap<>();
+            Set<UUID> visitedNodeIds = new HashSet<>();
+            boolean failed = false;
 
             while (currentNode != null) {
+                if (!visitedNodeIds.add(currentNode.getId())) {
+                    log.error("Cycle detected in workflow {} at node {}", workflowId, currentNode.getId());
+                    completeRun(run, RunStatus.FAILED, "Cycle detected in workflow graph at node " + currentNode.getId());
+                    failed = true;
+                    break;
+                }
+
                 log.debug("Executing node: id={} type={} position={}", currentNode.getId(), currentNode.getType(), currentNode.getPosition());
 
                 NodeLog nodeLog = nodeLogRepository.save(NodeLog.builder()
@@ -99,11 +126,20 @@ public class WorkflowExecutionService {
                 currentData = result.getOutputData() != null ? result.getOutputData() : new HashMap<>();
 
                 UUID nextId = result.getNextNodeId() != null ? result.getNextNodeId() : currentNode.getNextNodeId();
+                if (nextId != null && !nodeMap.containsKey(nextId)) {
+                    log.error("Node execution stopped: next node {} does not exist in workflow {}", nextId, workflowId);
+                    completeRun(run, RunStatus.FAILED, "Node execution stopped: next node " + nextId + " does not exist in this workflow");
+                    failed = true;
+                    break;
+                }
+
                 currentNode = nextId != null ? nodeMap.get(nextId) : null;
             }
 
-            completeRun(run, RunStatus.SUCCESS, null);
-            log.info("Workflow {} completed successfully. RunId={}", workflowId, run.getId());
+            if (!failed) {
+                completeRun(run, RunStatus.SUCCESS, null);
+                log.info("Workflow {} completed successfully. RunId={}", workflowId, run.getId());
+            }
 
         } catch (Exception ex) {
             log.error("Unexpected error in workflow {}: {}", workflowId, ex.getMessage(), ex);
@@ -114,6 +150,7 @@ public class WorkflowExecutionService {
     private NodeExecutionResult executeWithRetry(Node node, Map<String, Object> data, UUID runId, UUID wfId, NodeLog nodeLog) throws Exception {
         Exception lastException = null;
 
+        // 1 initial attempt + MAX_RETRIES retries = MAX_RETRIES + 1 total executions (backoff has MAX_RETRIES elements)
         for (int attempt = 0; attempt <= MAX_RETRIES; attempt++) {
             try {
                 NodeExecutor executor = executorFactory.getExecutor(node.getType());
@@ -131,6 +168,8 @@ public class WorkflowExecutionService {
                             node.getId(), attempt + 1, backoffMs, ex.getMessage());
                     nodeLog.setRetryCount(attempt + 1);
                     nodeLogRepository.save(nodeLog);
+                    // NOTE: acceptable since this runs on a dedicated async executor pool sized for concurrent
+                    // workflow executions; revisit with a scheduled retry queue if throughput becomes an issue
                     Thread.sleep(backoffMs);
                 }
             }
